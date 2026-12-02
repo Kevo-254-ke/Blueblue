@@ -18,6 +18,14 @@ if [[ "$(uname -m)" != x86_64 && "$(uname -m)" != amd64 ]]; then
 		printf 'Dev Kevo setup currently requires 64-bit x86 (amd64).\n' >&2
 		exit 1
 fi
+# Wait for unattended-upgrades or another apt job to release the package lock.
+# Never remove dpkg lock files; that can corrupt package state.
+apt_get() {
+	command apt-get -o DPkg::Lock::Timeout=600 "$@"
+}
+apt_cmd() {
+	command apt -o DPkg::Lock::Timeout=600 "$@"
+}
 clear
 # // Exporting Language to UTF-8
 export LANG='en_US.UTF-8'
@@ -70,30 +78,60 @@ export VERSION="1.1"
  
 # Ask for the server details that vary between installations.
 default_ip=$(curl -4fsS --max-time 8 https://api.ipify.org 2>/dev/null || true)
+default_ip=${default_ip//$'\r'/}
+if [[ ! "$default_ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    default_ip=$(sed -n 's/^IP=//p' /var/lib/scrz-prem/ipvps.conf 2>/dev/null | head -n 1)
+fi
+default_ip=${default_ip//$'\r'/}
 default_timezone=$(cat /etc/timezone 2>/dev/null || true)
+default_timezone=${default_timezone//$'\r'/}
 [[ -n "$default_timezone" ]] || default_timezone=$(timedatectl show -p Timezone --value 2>/dev/null || true)
+default_timezone=${default_timezone//$'\r'/}
+if [[ -z "$default_timezone" && -L /etc/localtime ]]; then
+    localtime_target=$(readlink /etc/localtime 2>/dev/null || true)
+    default_timezone=${localtime_target#*/zoneinfo/}
+fi
 [[ -n "$default_timezone" ]] || default_timezone=UTC
+default_domain=$(cat /etc/xray/domain 2>/dev/null || true)
+default_domain=${default_domain//$'\r'/}
+if [[ ! "$default_domain" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; then
+    default_domain=
+fi
+
+valid_timezone() {
+    [[ "$1" == UTC || ( "$1" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)+$ && "$1" != *..* ) ]]
+}
+if ! valid_timezone "$default_timezone"; then
+    default_timezone=UTC
+fi
 
 while true; do
-    read -r -p "Server domain (DNS A record should point to this VPS): " DOMAIN
+    if [[ -n "$default_domain" ]]; then
+        read -r -p "Server domain (DNS A record should point to this VPS) (default: ${default_domain}): " DOMAIN || { echo "Input closed; setup canceled." >&2; exit 1; }
+        DOMAIN=${DOMAIN:-$default_domain}
+    else
+        read -r -p "Server domain (DNS A record should point to this VPS) (required): " DOMAIN || { echo "Input closed; setup canceled." >&2; exit 1; }
+    fi
     DOMAIN=${DOMAIN,,}
+    DOMAIN=${DOMAIN//$'\r'/}
     if [[ "$DOMAIN" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; then break; fi
     echo "Enter a valid hostname, for example vpn.example.com."
 done
 while true; do
-    read -r -p "Public IPv4 address [${default_ip}]: " IP
+    read -r -p "Public IPv4 address (default: ${default_ip:-auto-detect unavailable}): " IP || { echo "Input closed; setup canceled." >&2; exit 1; }
     IP=${IP:-$default_ip}
+    IP=${IP//$'\r'/}
     if [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && awk -F. '($1<=255)&&($2<=255)&&($3<=255)&&($4<=255)' <<< "$IP" | grep -q 1; then break; fi
     echo "Enter a valid public IPv4 address."
 done
 while true; do
-    read -r -p "Timezone [${default_timezone}]: " TIMEZONE
+    read -r -p "Timezone (default: $default_timezone): " TIMEZONE || { echo "Input closed; setup canceled." >&2; exit 1; }
     TIMEZONE=${TIMEZONE:-$default_timezone}
-    if [[ -e "/usr/share/zoneinfo/${TIMEZONE}" && "$TIMEZONE" != /* && "$TIMEZONE" != *..* ]]; then break; fi
+    TIMEZONE=${TIMEZONE//$'\r'/}
+    if valid_timezone "$TIMEZONE"; then break; fi
     echo "Enter a timezone from /usr/share/zoneinfo (for example Europe/London)."
 done
 export DOMAIN IP TIMEZONE
-ln -sf "/usr/share/zoneinfo/${TIMEZONE}" /etc/localtime
 printf '%s\n' "$TIMEZONE" > /etc/timezone
 
 # // cek old script
@@ -142,29 +180,34 @@ echo -e "${GREEN}Starting Installation............${NC}"
 # // Go To Root Directory
 cd /root/
 # // Remove
-apt-get remove --purge nginx* -y
-apt-get remove --purge nginx-common* -y
-apt-get remove --purge nginx-full* -y
-apt-get remove --purge dropbear* -y
-apt-get remove --purge stunnel4* -y
-apt-get remove --purge apache2* -y
-apt-get remove --purge ufw* -y
-apt-get remove --purge firewalld* -y
-apt-get remove --purge exim4* -y
-apt autoremove -y
+apt_get remove --purge nginx* -y
+apt_get remove --purge nginx-common* -y
+apt_get remove --purge nginx-full* -y
+apt_get remove --purge dropbear* -y
+apt_get remove --purge stunnel4* -y
+apt_get remove --purge apache2* -y
+apt_get remove --purge ufw* -y
+apt_get remove --purge firewalld* -y
+apt_get remove --purge exim4* -y
+apt_cmd autoremove -y
 
 # // Update
-apt update -y
+apt_cmd update -y
 
 # // Install Requirement Tools
-apt-get --reinstall --fix-missing install -y ca-certificates sudo dpkg psmisc socat jq ruby wondershaper python3 python-is-python3 python3-lib2to3 tmux nmap bzip2 gzip coreutils wget screen rsyslog iftop htop net-tools zip unzip vim curl nano sed gnupg gnupg1 bc apt-transport-https build-essential gcc g++ automake make autoconf perl m4 dos2unix dropbear libreadline-dev zlib1g-dev libssl-dev dirmngr libxml-parser-perl neofetch git lsof iptables iptables-persistent
-apt-get --reinstall --fix-missing install -y ca-certificates libreadline-dev zlib1g-dev libssl-dev python3 python-is-python3 python3-lib2to3 screen curl jq bzip2 gzip coreutils rsyslog iftop htop zip unzip net-tools sed gnupg gnupg1 bc sudo apt-transport-https build-essential dirmngr libxml-parser-perl neofetch screenfetch git lsof openssl easy-rsa fail2ban tmux vnstat dropbear libsqlite3-dev socat cron bash-completion ntpdate xz-utils sudo apt-transport-https gnupg2 dnsutils lsb-release chrony netcat-openbsd resolvconf
+apt_get --reinstall --fix-missing install -y ca-certificates tzdata sudo dpkg psmisc socat jq ruby wondershaper python3 python-is-python3 python3-lib2to3 tmux nmap bzip2 gzip coreutils wget screen rsyslog iftop htop net-tools zip unzip vim curl nano sed gnupg gnupg1 bc apt-transport-https build-essential gcc g++ automake make autoconf perl m4 dos2unix dropbear libreadline-dev zlib1g-dev libssl-dev dirmngr libxml-parser-perl neofetch git lsof iptables iptables-persistent
+apt_get --reinstall --fix-missing install -y ca-certificates libreadline-dev zlib1g-dev libssl-dev python3 python-is-python3 python3-lib2to3 screen curl jq bzip2 gzip coreutils rsyslog iftop htop zip unzip net-tools sed gnupg gnupg1 bc sudo apt-transport-https build-essential dirmngr libxml-parser-perl neofetch screenfetch git lsof openssl easy-rsa fail2ban tmux vnstat dropbear libsqlite3-dev socat cron bash-completion ntpdate xz-utils sudo apt-transport-https gnupg2 dnsutils lsb-release chrony netcat-openbsd resolvconf
 gem install lolcat --no-document
+if [[ -f "/usr/share/zoneinfo/${TIMEZONE}" ]]; then
+    ln -sf "/usr/share/zoneinfo/${TIMEZONE}" /etc/localtime
+else
+    echo "Timezone data for ${TIMEZONE} is unavailable; keeping /etc/timezone set for later configuration."
+fi
 
 # // Update & Upgrade
-apt update -y
-apt upgrade -y
-apt dist-upgrade -y
+apt_cmd update -y
+apt_cmd upgrade -y
+apt_cmd dist-upgrade -y
 
 # // Clear
 clear
