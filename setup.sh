@@ -18,6 +18,10 @@ if [[ "$(uname -m)" != x86_64 && "$(uname -m)" != amd64 ]]; then
 		printf 'Dev Kevo setup currently requires 64-bit x86 (amd64).\n' >&2
 		exit 1
 fi
+if [[ "$(cat /proc/1/comm 2>/dev/null)" != systemd || ! -d /run/systemd/system ]]; then
+	printf 'This installer needs systemd as PID 1 to start and enable services. Current PID 1: %s. Run it on a systemd-based Debian or Ubuntu host, not in this container.\n' "$(cat /proc/1/comm 2>/dev/null || printf unknown)" >&2
+	exit 1
+fi
 # Wait for unattended-upgrades or another apt job to release the package lock.
 # Never remove dpkg lock files; that can corrupt package state.
 apt_get() {
