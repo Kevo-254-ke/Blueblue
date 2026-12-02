@@ -28,3 +28,21 @@ Use `setup2.sh` for the alternate network setup. The install needs working DNS a
 Open the main menu and select **55 — XRAY-CORE MENU**. It can install the latest official release, install a specific official version, and restore the most recent backup. The manager checks the existing config before replacing the binary and rolls back if XRAY fails to restart.
 
 The bandwidth monitor, speed limiter, and traffic tools are installed by setup. Remote backup requires configuring an rclone remote named `dr` with `rclone config` first.
+
+## Uninstall
+
+Run as root from the repository directory:
+
+```bash
+cd /root/Blueblue
+chmod +x uninstall.sh
+./uninstall.sh
+```
+
+Options:
+
+- `./uninstall.sh --yes` - run non-interactively.
+- `./uninstall.sh --keep-packages --yes` - remove Blueblue services, scripts, cron jobs, and config files, but keep apt packages installed.
+- `./uninstall.sh --purge-packages --yes` - also purge stack-related packages such as nginx, dropbear, stunnel4, fail2ban, vnstat, rclone, wondershaper, chrony, certbot, and xray.
+
+The uninstall script backs up edited system files under `/root/.blueblue-uninstall-backup-<timestamp>/`. It does not fully reverse `apt upgrade`/`dist-upgrade`, and it leaves common utility packages installed for safety. Review `/etc/ssh/sshd_config` after uninstall, especially on remote servers.
